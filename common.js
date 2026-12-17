@@ -1,9 +1,13 @@
 // 공통 도우미
 window.TEAMS = [
-  { name: "1모둠", color: "#E63946" }, { name: "2모둠", color: "#F4A261", ink: "#3b2508" },
-  { name: "3모둠", color: "#E9C46A", ink: "#3b2f08" }, { name: "4모둠", color: "#8AC926", ink: "#1f3305" },
-  { name: "5모둠", color: "#2A9D8F" }, { name: "6모둠", color: "#457B9D" },
-  { name: "7모둠", color: "#6A4C93" }, { name: "8모둠", color: "#F15BB5" },
+  { name: "1모둠", color: "#E63946" },                  // 빨강
+  { name: "2모둠", color: "#F77F00", ink: "#2b1600" },  // 주황
+  { name: "3모둠", color: "#FFD60A", ink: "#2b2400" },  // 노랑
+  { name: "4모둠", color: "#38B000", ink: "#0f2b00" },  // 초록
+  { name: "5모둠", color: "#4CC9F0", ink: "#06283a" },  // 하늘
+  { name: "6모둠", color: "#1D4ED8" },                  // 파랑
+  { name: "7모둠", color: "#7B2CBF" },                  // 보라
+  { name: "8모둠", color: "#F15BB5" },                  // 분홍
 ];
 window.$ = (s, el) => (el || document).querySelector(s);
 window.esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
