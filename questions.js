@@ -700,14 +700,20 @@ window.QUESTIONS = [
 "the way"
 ],
 "answer": 1,
-"exp": "the way와 how는 함께 쓰지 않음",
+"exp": "the way와 how는 함께 쓰지 않음 → how를 지우거나 that / in which로 바꿈",
 "accept": [
-"the way",
-"how",
 "that",
-"in which"
+"in which",
+"삭제",
+"생략",
+"x",
+"없음",
+"delete",
+"지움",
+"지우기",
+"-"
 ],
-"display": "the way / how / that / in which",
+"display": "how 삭제 (또는 that / in which)",
 "star": true
 },
 {
