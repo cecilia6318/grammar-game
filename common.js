@@ -28,12 +28,18 @@ window.renderPassage = (t, tappable) => {
 };
 
 window.modeBanner = () => {
-  if (window.GameDB && GameDB.mode === "local") {
-    const b = document.createElement("div");
-    b.className = "mode-banner";
-    b.textContent = "체험 모드: 이 컴퓨터의 브라우저 탭끼리만 연결됩니다. 휴대폰으로 하려면 config.js에 Firebase 설정을 넣으세요.";
-    document.body.prepend(b);
-  }
+  if (!(window.GameDB && GameDB.mode === "local")) return;
+  const cfg = window.FIREBASE_CONFIG || {};
+  let why;
+  if (location.protocol === "file:") why = "컴퓨터에 저장된 파일로 열었습니다. GitHub 주소(https://...github.io/...)로 열어 주세요.";
+  else if (!cfg.apiKey) why = "config.js에 Firebase 설정값이 비어 있습니다. 설정값이 들어간 config.js를 다시 올려 주세요.";
+  else if (!cfg.databaseURL) why = "config.js에 databaseURL이 없습니다.";
+  else if (!window.firebase) why = "Firebase 연결 파일(gstatic.com)을 불러오지 못했습니다. 학교망 차단이나 광고 차단 기능을 확인해 주세요.";
+  else why = "알 수 없는 이유로 Firebase에 연결하지 못했습니다.";
+  const b = document.createElement("div");
+  b.className = "mode-banner";
+  b.textContent = "체험 모드 · " + why;
+  document.body.prepend(b);
 };
 window.makeQR = (el, url) => {
   el.innerHTML = "";
