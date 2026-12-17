@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>오류 수사대</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body { background: #0f1f33; }
+  .wrap { color: #1F2933; }
+  .panel { background: #fff; border-radius: 16px; padding: 16px; }
+  .case-head { color: #fff; margin: 6px 0 12px; }
+  .case-head .no { font-size: 13px; letter-spacing: 2px; opacity: .7; }
+  .case-head h2 { font-size: 22px; margin-top: 2px; }
+  .steps { display: flex; gap: 6px; margin: 4px 0 14px; }
+  .steps i { flex: 1; height: 8px; border-radius: 4px; background: rgba(255,255,255,.2); }
+  .steps i.done { background: #8AC926; }
+  .steps i.now { background: var(--amber); }
+  .passage { font-size: 17.5px; line-height: 1.85; }
+  .passage .ul { border: 0; background: #FFF4D6; border-radius: 6px; padding: 1px 4px; font-size: inherit; color: inherit; margin: 0 1px; }
+  .passage .ul:active { background: #f7d98a; }
+  .passage .ul.picked { background: var(--navy); color: #fff; }
+  .passage .bx { border: 1.5px solid var(--navy); border-radius: 4px; padding: 0 4px; font-weight: 800; color: var(--navy); white-space: nowrap; }
+  .task { font-weight: 800; color: var(--navy); margin-bottom: 10px; font-size: 16px; }
+  .opt small { display: block; font-size: 13px; color: var(--gray); font-weight: 600; }
+  .done-box { text-align: center; color: #fff; padding: 40px 10px; }
+  .done-box .t { font-size: 46px; font-weight: 900; margin: 10px 0; }
+</style>
+</head>
+<body>
+<div class="wrap" id="joinView">
+  <div class="case-head"><div class="no">GRAMMAR DETECTIVES</div><h2 style="font-size:28px">오류 수사대</h2></div>
+  <div class="panel">
+    <div class="muted">선생님 화면의 방 번호를 입력하고 모둠을 고르세요.</div>
+    <div style="margin:14px 0 10px"><input class="code" id="roomInput" inputmode="numeric" maxlength="4" placeholder="0000"></div>
+    <div id="teamPick" class="hidden">
+      <div class="muted" style="margin:12px 0 8px">우리 모둠은?</div>
+      <div class="team-grid" id="teamGrid"></div>
+      <button class="btn" id="joinBtn" style="width:100%;margin-top:16px" disabled>수사 시작하기</button>
+    </div>
+    <div id="joinMsg" class="muted" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<div id="gameView" class="hidden">
+  <div class="topbar" id="topbar"><span id="teamName"></span><span id="wrongs"></span><span class="timer" id="timer">--:--</span></div>
+  <div class="wrap">
+    <div id="waitBox" class="panel hidden" style="text-align:center;font-weight:800">선생님이 시작하면 첫 번째 사건이 열립니다</div>
+    <div id="caseBox" class="hidden">
+      <div class="case-head"><div class="no" id="caseNo"></div><h2 id="caseTitle"></h2></div>
+      <div class="steps" id="steps"></div>
+      <div class="panel">
+        <div class="task" id="task"></div>
+        <div class="passage" id="passage"></div>
+        <div class="opts" id="opts"></div>
+        <div id="fb"></div>
+      </div>
+    </div>
+    <div id="doneBox" class="done-box hidden">
+      <div style="font-size:60px">🔓</div>
+      <div style="font-size:22px;font-weight:800">탈출 성공!</div>
+      <div class="t" id="doneTime"></div>
+      <div id="doneRank" style="font-size:18px"></div>
+    </div>
+    <div id="endBox" class="done-box hidden"><div style="font-size:26px;font-weight:800">시간 종료!</div><div id="endInfo" style="margin-top:10px"></div></div>
+  </div>
+</div>
+<div class="lock hidden" id="lock"><div>오답! 수사 정지</div><div class="big" id="lockSec">20</div><div style="opacity:.8">잠금이 풀리면 다시 도전하세요</div></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="config.js"></script>
+<script src="db.js"></script>
+<script src="common.js"></script>
+<script src="questions.js"></script>
+<script>
+modeBanner();
+const LOCK_MS = 20000;
+let room = qs("room") || "", team = null, state = null, unsub = null, pickTeam = null, lastKey = "";
+const ri = $("#roomInput"); ri.value = room;
+ri.oninput = () => { room = ri.value.replace(/\D/g, ""); if (room.length === 4) watchRoom(); };
+function watchRoom() {
+  if (unsub) unsub();
+  unsub = GameDB.ref("escape/" + room).on((v) => {
+    if (!v) { $("#joinMsg").textContent = "방을 찾을 수 없어요. 번호를 다시 확인하세요."; $("#teamPick").classList.add("hidden"); return; }
+    $("#joinMsg").textContent = ""; state = v;
+    const saved = sessionStorage.getItem("escape-team-" + room);
+    if (team === null && saved !== null && v.teams && v.teams[saved]) { team = +saved; enterGame(); }
+    if (team === null) renderTeams(); else render();
+  });
+}
+function renderTeams() {
+  $("#teamPick").classList.remove("hidden");
+  const taken = state.teams || {};
+  $("#teamGrid").innerHTML = TEAMS.map((t, i) => `<button class="team-btn${taken[i] ? " taken" : ""}${pickTeam === i ? " sel" : ""}" data-i="${i}" style="background:${t.color};color:${t.ink || "#fff"}">${esc(t.name)}${taken[i] ? "<br><small>접속 중</small>" : ""}</button>`).join("");
+  $("#teamGrid").querySelectorAll("button").forEach((b) => (b.onclick = () => { pickTeam = +b.dataset.i; $("#joinBtn").disabled = false; renderTeams(); }));
+}
+$("#joinBtn").onclick = async () => {
+  team = pickTeam; sessionStorage.setItem("escape-team-" + room, team);
+  const cur = (state.teams || {})[team];
+  if (!cur) await GameDB.ref(`escape/${room}/teams/${team}`).set({ joined: true, stage: 0, step: 0, wrongs: 0, lockUntil: 0 });
+  enterGame();
+};
+function enterGame() {
+  $("#joinView").classList.add("hidden"); $("#gameView").classList.remove("hidden");
+  $("#topbar").style.background = TEAMS[team].color; $("#topbar").style.color = TEAMS[team].ink || "#fff"; $("#teamName").textContent = TEAMS[team].name;
+  render();
+}
+const me = () => (state.teams || {})[team] || { stage: 0, step: 0, wrongs: 0 };
+function show(id) { ["waitBox", "caseBox", "doneBox", "endBox"].forEach((x) => $("#" + x).classList.toggle("hidden", x !== id)); }
+
+function render() {
+  if (team === null || !state) return;
+  const m = state.meta, t = me(), now = GameDB.now();
+  $("#wrongs").textContent = `오답 ${t.wrongs || 0}`;
+  $("#timer").textContent = m.status === "playing" ? fmtTime(m.endAt - now) : m.status === "ended" ? "종료" : "대기";
+  const lockLeft = (t.lockUntil || 0) - now;
+  $("#lock").classList.toggle("hidden", !(lockLeft > 0));
+  if (lockLeft > 0) $("#lockSec").textContent = Math.ceil(lockLeft / 1000);
+  if (t.finishedAt) {
+    show("doneBox"); $("#doneTime").textContent = fmtDur(t.finishedAt - m.startAt);
+    const fin = Object.values(state.teams).filter((x) => x && x.finishedAt).sort((a, b) => a.finishedAt - b.finishedAt);
+    $("#doneRank").textContent = `${fin.findIndex((x) => x.finishedAt === t.finishedAt) + 1}번째로 탈출했습니다`;
+    return;
+  }
+  if (m.status === "lobby") return show("waitBox");
+  if (m.status === "ended") { show("endBox"); $("#endInfo").textContent = `사건 ${t.stage}개 해결 · 선생님 화면에서 순위를 확인하세요`; return; }
+  show("caseBox");
+  const key = `${t.stage}-${t.step}`;
+  if (key !== lastKey) { lastKey = key; drawCase(); }
+}
+function drawCase() {
+  const t = me(), s = STAGES[t.stage];
+  $("#caseNo").textContent = `CASE ${t.stage + 1} / ${STAGES.length}`;
+  $("#caseTitle").textContent = s.title;
+  $("#steps").innerHTML = STAGES.map((_, k) => `<i class="${k < t.stage ? "done" : k === t.stage ? "now" : ""}"></i>`).join("");
+  $("#fb").innerHTML = ""; $("#opts").innerHTML = "";
+  if (s.kind === "box") {
+    $("#task").textContent = "(A), (B), (C)에 들어갈 말로 어법에 맞는 조합은?";
+    $("#passage").innerHTML = renderPassage(s.text, false);
+    const order = shuffle(s.choices.map((_, k) => k));
+    $("#opts").innerHTML = order.map((k) => `<button class="opt" data-k="${k}">${esc(s.choices[k])}</button>`).join("");
+    $("#opts").querySelectorAll("button").forEach((b) => (b.onclick = () => (+b.dataset.k === s.answer ? clear() : wrong())));
+  } else if (t.step === 0) {
+    $("#task").textContent = "STEP 1 · 어법상 틀린 곳을 찾아 누르세요";
+    $("#passage").innerHTML = renderPassage(s.text, true);
+    $("#passage").querySelectorAll(".ul").forEach((b) => (b.onclick = () => (+b.dataset.n === s.wrong ? found() : wrong())));
+  } else {
+    $("#task").textContent = "STEP 2 · 바르게 고친 형태를 고르세요";
+    $("#passage").innerHTML = renderPassage(s.text, true);
+    $("#passage").querySelectorAll(".ul").forEach((b) => { b.disabled = true; if (+b.dataset.n === s.wrong) b.classList.add("picked"); });
+    const order = shuffle(s.fixes.map((_, k) => k));
+    $("#opts").innerHTML = order.map((k) => `<button class="opt" data-k="${k}">${esc(s.fixes[k])}</button>`).join("");
+    $("#opts").querySelectorAll("button").forEach((b) => (b.onclick = () => (+b.dataset.k === s.fix ? clear() : wrong())));
+  }
+}
+const tref = () => GameDB.ref(`escape/${room}/teams/${team}`);
+function locked() { return (me().lockUntil || 0) > GameDB.now() || state.meta.status !== "playing"; }
+function found() { if (locked()) return; tref().update({ step: 1 }); }
+function wrong() { if (locked()) return; tref().update({ lockUntil: GameDB.now() + LOCK_MS, wrongs: (me().wrongs || 0) + 1 }); }
+async function clear() {
+  if (locked()) return;
+  const t = me(), s = STAGES[t.stage], now = GameDB.now();
+  const next = t.stage + 1;
+  $("#fb").innerHTML = `<div class="feedback ok"><b>사건 해결!</b> ${esc(s.exp)}</div>`;
+  $("#opts").querySelectorAll("button").forEach((b) => (b.disabled = true));
+  await new Promise((r) => setTimeout(r, 1800));
+  const upd = { stage: next, step: 0, lastClearAt: now };
+  if (next >= STAGES.length) upd.finishedAt = now;
+  tref().update(upd);
+}
+setInterval(render, 500);
+if (room.length === 4) watchRoom();
+</script>
+</body>
+</html>

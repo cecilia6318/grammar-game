@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오류 수사대 · 교사 화면</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .trow { display: grid; grid-template-columns: 40px 170px 1fr 90px 130px; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 12px; background: var(--light); font-size: 20px; font-weight: 800; }
+  .trow + .trow { margin-top: 10px; }
+  .trow .rk { color: var(--gray); font-size: 18px; }
+  .bar { display: flex; gap: 6px; }
+  .bar i { flex: 1; height: 26px; border-radius: 6px; background: #dfe6ee; position: relative; }
+  .bar i.done { background: var(--c); }
+  .bar i.now { background: repeating-linear-gradient(45deg, #dfe6ee 0 8px, #fff 8px 16px); }
+  .trow .w { font-size: 16px; color: var(--gray); text-align: center; }
+  .trow .tm { font-size: 18px; text-align: right; font-variant-numeric: tabular-nums; }
+  .trow.fin { background: #E3F2E5; }
+  .bigtimer { font-size: 54px; font-weight: 900; color: var(--navy); font-variant-numeric: tabular-nums; }
+  .head-row { display: grid; grid-template-columns: 40px 170px 1fr 90px 130px; gap: 14px; padding: 0 14px 6px; color: var(--gray); font-size: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap host">
+  <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px">
+    <h1>오류 수사대 <span class="muted" style="font-size:18px">· 사건 5개를 먼저 해결한 모둠이 승리</span></h1>
+    <div class="bigtimer" id="timer">--:--</div>
+  </div>
+  <div class="host-grid">
+    <div>
+      <div class="head-row"><span>순위</span><span>모둠</span><span>사건 진행 (1~5)</span><span style="text-align:center">오답</span><span style="text-align:right">탈출 시간</span></div>
+      <div id="rows"></div>
+    </div>
+    <div>
+      <div class="card join-box">
+        <div class="muted">휴대폰으로 접속 → 방 번호 입력</div>
+        <div class="room" id="room">----</div>
+        <div class="qr" id="qr"></div>
+        <div class="url" id="url"></div>
+      </div>
+      <div class="controls">
+        <select id="dur"><option value="10">10분</option><option value="15" selected>15분</option><option value="20">20분</option></select>
+        <button class="btn" id="startBtn">수사 시작</button>
+        <button class="btn red hidden" id="endBtn">지금 종료</button>
+        <button class="btn ghost" id="newBtn">새 방 만들기</button>
+      </div>
+      <div class="card" style="margin-top:16px;font-size:15px;line-height:1.6">
+        <b>규칙</b><br>· 밑줄형: ① 틀린 곳 찾기 → ② 바르게 고치기<br>· 네모형: (A)(B)(C) 조합 고르기<br>· 오답이면 20초 동안 수사 정지
+      </div>
+    </div>
+  </div>
+</div>
+<div class="overlay hidden" id="endOverlay">
+  <div style="font-size:22px;opacity:.8">수사 종료</div>
+  <h2 id="winner"></h2>
+  <div id="final" style="margin-top:20px;min-width:460px"></div>
+  <button class="btn ghost" style="margin-top:24px" onclick="document.getElementById('endOverlay').classList.add('hidden')">닫기</button>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="config.js"></script>
+<script src="db.js"></script>
+<script src="common.js"></script>
+<script src="questions.js"></script>
+<script>
+modeBanner();
+let room = qs("room") || localStorage.getItem("escape-host-room");
+let state = null, unsub = null, shownEnd = false;
+async function createRoom() {
+  room = newRoomCode();
+  await GameDB.ref("escape/" + room).set({ meta: { status: "lobby", duration: 15, createdAt: GameDB.now() }, teams: {} });
+  localStorage.setItem("escape-host-room", room);
+  history.replaceState(null, "", "?room=" + room);
+  listen();
+}
+function listen() {
+  if (unsub) unsub();
+  $("#room").textContent = room;
+  const url = playUrl("escape-play.html", room);
+  makeQR($("#qr"), url); $("#url").textContent = url;
+  unsub = GameDB.ref("escape/" + room).on((v) => { if (!v) { createRoom(); return; } state = v; render(); });
+}
+function ranked() {
+  const teams = state.teams || {};
+  return TEAMS.map((t, i) => ({ i, t, d: teams[i] })).sort((a, b) => {
+    const A = a.d || {}, B = b.d || {};
+    if (!!a.d !== !!b.d) return a.d ? -1 : 1;
+    if (!!A.finishedAt !== !!B.finishedAt) return A.finishedAt ? -1 : 1;
+    if (A.finishedAt && B.finishedAt) return A.finishedAt - B.finishedAt;
+    if ((B.stage || 0) !== (A.stage || 0)) return (B.stage || 0) - (A.stage || 0);
+    return (A.lastClearAt || 9e15) - (B.lastClearAt || 9e15) || a.i - b.i;
+  });
+}
+function render() {
+  const m = state.meta, N = STAGES.length;
+  const rows = ranked();
+  $("#rows").innerHTML = rows.map((r, k) => {
+    const d = r.d;
+    if (!d) return `<div class="trow" style="opacity:.45"><span class="rk">-</span><span><span class="dot" style="background:${r.t.color}"></span>${esc(r.t.name)}</span><span class="muted">미접속</span><span></span><span></span></div>`;
+    const bar = Array.from({ length: N }, (_, s) => `<i class="${s < d.stage ? "done" : s === d.stage && !d.finishedAt && m.status === "playing" ? "now" : ""}"></i>`).join("");
+    const tm = d.finishedAt ? fmtDur(d.finishedAt - m.startAt) : (m.status === "playing" ? `사건 ${d.stage + 1}${d.step ? " · 2단계" : ""}` : "");
+    return `<div class="trow${d.finishedAt ? " fin" : ""}" style="--c:${r.t.color}"><span class="rk">${k + 1}</span><span><span class="dot" style="background:${r.t.color}"></span>${esc(r.t.name)}</span><span class="bar">${bar}</span><span class="w">${d.wrongs || 0}</span><span class="tm">${tm}</span></div>`;
+  }).join("");
+  $("#startBtn").classList.toggle("hidden", m.status === "playing");
+  $("#endBtn").classList.toggle("hidden", m.status !== "playing");
+  $("#dur").classList.toggle("hidden", m.status === "playing");
+  $("#startBtn").textContent = m.status === "ended" ? "다시 시작" : "수사 시작";
+  if (m.status === "ended" && !shownEnd) { shownEnd = true; showEnd(rows); }
+  if (m.status !== "ended") shownEnd = false;
+  const joined = rows.filter((r) => r.d);
+  if (m.status === "playing" && joined.length && joined.every((r) => r.d.finishedAt)) GameDB.ref(`escape/${room}/meta`).update({ status: "ended" });
+}
+function showEnd(rows) {
+  const top = rows.find((r) => r.d);
+  if (!top) return;
+  $("#winner").innerHTML = `<span class="dot" style="width:40px;height:40px;background:${top.t.color}"></span>${esc(top.t.name)} 1위!`;
+  $("#final").innerHTML = rows.filter((r) => r.d).map((r, k) => `<div class="score-row" style="background:rgba(255,255,255,.12);color:#fff"><span class="rk" style="color:#cfd8e3">${k + 1}</span><span><span class="dot" style="background:${r.t.color}"></span>${esc(r.t.name)}</span><span class="pts" style="font-size:20px">${r.d.finishedAt ? fmtDur(r.d.finishedAt - state.meta.startAt) : `사건 ${r.d.stage}개`}</span></div>`).join("");
+  $("#endOverlay").classList.remove("hidden");
+}
+setInterval(() => {
+  if (!state) return;
+  const m = state.meta, now = GameDB.now();
+  if (m.status === "playing") {
+    const left = m.endAt - now; $("#timer").textContent = fmtTime(left);
+    if (left <= 0) GameDB.ref(`escape/${room}/meta`).update({ status: "ended" });
+  } else $("#timer").textContent = m.status === "ended" ? "종료" : fmtTime(+$("#dur").value * 60000);
+}, 500);
+$("#startBtn").onclick = async () => {
+  const dur = +$("#dur").value, now = GameDB.now();
+  if (state.meta.status === "ended") { // 진행 초기화, 모둠 유지
+    const teams = state.teams || {}; const upd = {};
+    Object.entries(teams).forEach(([k, v]) => { if (v) upd[k] = { joined: true, stage: 0, step: 0, wrongs: 0, lockUntil: 0 }; });
+    await GameDB.ref(`escape/${room}/teams`).set(upd);
+  }
+  GameDB.ref(`escape/${room}/meta`).update({ status: "playing", duration: dur, startAt: now, endAt: now + dur * 60000 });
+};
+$("#endBtn").onclick = () => GameDB.ref(`escape/${room}/meta`).update({ status: "ended" });
+$("#newBtn").onclick = () => createRoom();
+if (room) listen(); else createRoom();
+</script>
+</body>
+</html>

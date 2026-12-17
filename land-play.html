@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>어법 땅따먹기</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .board { display: grid; grid-template-columns: repeat(10, 1fr); gap: 3px; margin-top: 10px; }
+  .cell { position: relative; aspect-ratio: 1; border-radius: 6px; background: var(--light); border: 0; font-weight: 800; color: var(--navy); font-size: 11px; padding: 0; display: flex; align-items: center; justify-content: center; }
+  .cell.star { box-shadow: 0 0 0 2px #E8A317 inset; }
+  .cell.owned { color: #fff; }
+  .cell.mine { outline: 2px solid #1F2933; outline-offset: -2px; }
+  .cell.burned { opacity: .35; }
+  .qcard { position: fixed; inset: 0; background: #fff; z-index: 40; overflow: auto; }
+  .qtext { font-size: 20px; line-height: 1.6; margin-top: 12px; }
+  .pill { display: inline-block; background: var(--pale); color: var(--navy); border-radius: 999px; padding: 4px 10px; font-size: 13px; font-weight: 800; }
+  .pill.star { background: #FFF4D6; color: #8a5a00; }
+  .score-chip { background: rgba(255,255,255,.25); border-radius: 999px; padding: 4px 10px; }
+  .ans { width: 100%; font-size: 22px; padding: 14px; border: 2px solid #C5D0DD; border-radius: 12px; margin-top: 14px; font-family: inherit; }
+  .ans:focus { outline: none; border-color: var(--navy); }
+  .gone { background: #1F2933; color: #fff; border-radius: 12px; padding: 14px; margin-top: 14px; font-weight: 800; text-align: center; }
+  .legend { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-size: 13px; color: var(--gray); }
+</style>
+</head>
+<body>
+<div class="wrap" id="joinView">
+  <h1 style="color:var(--navy);font-size:26px;margin:12px 0 4px">어법 땅따먹기</h1>
+  <div class="muted">선생님 화면의 방 번호를 입력하고 모둠을 고르세요.</div>
+  <div style="margin:18px 0 10px"><input class="code" id="roomInput" inputmode="numeric" maxlength="4" placeholder="0000"></div>
+  <div id="teamPick" class="hidden">
+    <div class="muted" style="margin:14px 0 8px">우리 모둠은?</div>
+    <div class="team-grid" id="teamGrid"></div>
+    <button class="btn" id="joinBtn" style="width:100%;margin-top:16px" disabled>입장하기</button>
+  </div>
+  <div id="joinMsg" class="muted" style="margin-top:10px"></div>
+</div>
+
+<div id="gameView" class="hidden">
+  <div class="topbar" id="topbar"><span id="teamName"></span><span class="score-chip" id="myScore">0점</span><span class="timer" id="timer">--:--</span></div>
+  <div class="wrap" style="padding-top:8px">
+    <div id="statusMsg" class="card" style="text-align:center;font-weight:700"></div>
+    <div class="board" id="board"></div>
+    <div class="legend"><span>빈 칸 = 1점 (고르기)</span><span><b style="color:#E8A317">★</b> 테두리 칸 = 2점 (직접 쓰기)</span><span>흐린 칸 = 우리가 틀린 칸</span></div>
+  </div>
+</div>
+
+<div class="qcard hidden" id="qcard">
+  <div class="wrap">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+      <span class="pill" id="qMeta"></span>
+      <button class="btn ghost" id="qClose" style="padding:8px 14px;font-size:15px;white-space:nowrap">닫기</button>
+    </div>
+    <div class="muted" id="qPrompt" style="margin-top:14px"></div>
+    <div class="qtext" id="qText"></div>
+    <div class="opts" id="qOpts"></div>
+    <form id="qForm" class="hidden" autocomplete="off">
+      <input class="ans" id="qInput" type="text" lang="en" inputmode="text" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="영어로 입력 (맞으면 O)">
+      <button class="btn" type="submit" style="width:100%;margin-top:10px">제출</button>
+    </form>
+    <div id="qFeedback"></div>
+  </div>
+</div>
+
+<div class="lock hidden" id="lock"><div>오답! 잠깐 대기</div><div class="big" id="lockSec">3</div></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="config.js"></script>
+<script src="db.js"></script>
+<script src="common.js"></script>
+<script src="questions.js"></script>
+<script src="land-logic.js"></script>
+<script>
+modeBanner();
+const QMAP = Object.fromEntries(QUESTIONS.map((q) => [q.id, q]));
+let room = qs("room") || "", team = null, state = null, unsub = null, pickTeam = null, open = null, deckKey = "";
+
+// ---------- 입장 ----------
+const ri = $("#roomInput"); ri.value = room;
+ri.oninput = () => { room = ri.value.replace(/\D/g, ""); if (room.length === 4) watchRoom(); };
+function watchRoom() {
+  if (unsub) unsub();
+  unsub = GameDB.ref("land/" + room).on((v) => {
+    if (!v) { $("#joinMsg").textContent = "방을 찾을 수 없어요. 번호를 다시 확인하세요."; $("#teamPick").classList.add("hidden"); return; }
+    $("#joinMsg").textContent = ""; state = v;
+    const saved = sessionStorage.getItem("land-team-" + room);
+    if (team === null && saved !== null && v.teams && v.teams[saved]) { team = +saved; enterGame(); }
+    if (team === null) renderTeams(); else { render(); watchOpen(); }
+  });
+}
+function renderTeams() {
+  $("#teamPick").classList.remove("hidden");
+  const taken = state.teams || {};
+  $("#teamGrid").innerHTML = TEAMS.map((t, i) => `<button class="team-btn${taken[i] ? " taken" : ""}${pickTeam === i ? " sel" : ""}" data-i="${i}" style="background:${t.color};color:${t.ink || "#fff"}">${esc(t.name)}${taken[i] ? "<br><small>접속 중</small>" : ""}</button>`).join("");
+  $("#teamGrid").querySelectorAll("button").forEach((b) => (b.onclick = () => { pickTeam = +b.dataset.i; $("#joinBtn").disabled = false; renderTeams(); }));
+}
+$("#joinBtn").onclick = async () => {
+  team = pickTeam; sessionStorage.setItem("land-team-" + room, team);
+  await GameDB.ref(`land/${room}/teams/${team}`).update({ joined: true, at: GameDB.now() });
+  enterGame();
+};
+function enterGame() {
+  $("#joinView").classList.add("hidden"); $("#gameView").classList.remove("hidden");
+  $("#topbar").style.background = TEAMS[team].color; $("#topbar").style.color = TEAMS[team].ink || "#fff";
+  $("#teamName").textContent = TEAMS[team].name;
+  render();
+}
+
+// ---------- 판 ----------
+const myTeam = () => (state.teams || {})[team] || {};
+function render() {
+  if (team === null || !state) return;
+  const { meta, cells } = state; const now = GameDB.now();
+  $("#myScore").textContent = `${LAND.tally(cells, meta.deck, QMAP)[team].points}점`;
+  if (!toast.until || now > toast.until) $("#statusMsg").textContent = meta.status === "lobby" ? "선생님이 시작하면 칸을 누를 수 있어요" : meta.status === "ended" ? "게임 종료! 선생님 화면을 보세요" : "칸을 골라 문제를 푸세요!";
+  const b = $("#board");
+  if (b.children.length !== LAND.CELLS) { b.innerHTML = ""; for (let i = 0; i < LAND.CELLS; i++) { const el = document.createElement("button"); el.onclick = () => tapCell(i); b.appendChild(el); } }
+  const burned = myTeam().burned || {};
+  for (let i = 0; i < LAND.CELLS; i++) {
+    const o = cells[i] ? cells[i].owner : -1; const el = b.children[i];
+    const star = LAND.isStar(QMAP[meta.deck[i]]);
+    const cls = "cell" + (star ? " star" : "") + (o >= 0 ? " owned" : "") + (o === team ? " mine" : "") + (o < 0 && burned[i] ? " burned" : "");
+    if (el.className !== cls) el.className = cls;
+    const bg = o >= 0 ? TEAMS[o].color : ""; if (el.style.background !== bg) el.style.background = bg;
+    el.style.color = o >= 0 ? (TEAMS[o].ink || "#fff") : "";
+    const txt = LAND.cellNo(i); if (el.textContent !== txt) el.textContent = txt;
+  }
+  const lockLeft = (myTeam().lockUntil || 0) - now;
+  const qOpen = !$("#qcard").classList.contains("hidden");
+  $("#lock").classList.toggle("hidden", !(lockLeft > 0) || qOpen);
+  if (lockLeft > 0) $("#lockSec").textContent = Math.ceil(lockLeft / 1000);
+  if (qOpen && open && open.done) $("#qClose").textContent = lockLeft > 0 ? `${Math.ceil(lockLeft / 1000)}초 대기 · 판으로` : "판으로 돌아가기";
+  $("#timer").textContent = meta.status === "playing" ? fmtTime(meta.endAt - now) : meta.status === "ended" ? "종료" : "대기";
+}
+function toast(t) { $("#statusMsg").textContent = t; toast.until = GameDB.now() + 2500; }
+
+// ---------- 문제 ----------
+function tapCell(i) {
+  const { meta, cells } = state; const now = GameDB.now(); const o = cells[i] ? cells[i].owner : -1;
+  if (meta.status !== "playing") return toast(meta.status === "lobby" ? "아직 시작 전이에요" : "게임이 끝났어요");
+  if ((myTeam().lockUntil || 0) > now) return;
+  if (o === team) return toast(`${i + 1}번은 이미 우리 땅이에요`);
+  if (o >= 0) return toast(`${i + 1}번은 ${TEAMS[o].name} 땅이에요`);
+  if ((myTeam().burned || {})[i]) return toast(`${i + 1}번은 우리가 틀린 칸이에요. 다른 칸을 고르세요`);
+  const q = QMAP[meta.deck[i]];
+  open = { i, q, order: shuffle([0, 1]), done: false };
+  showQuestion();
+}
+function showQuestion() {
+  const { i, q, order } = open; const star = LAND.isStar(q);
+  $("#qMeta").textContent = `${i + 1}번 칸 · POINT ${q.point}` + (star ? ` · ★ ${LAND.STAR_POINTS}점` : " · 1점");
+  $("#qMeta").className = "pill" + (star ? " star" : "");
+  $("#qText").innerHTML = renderSentence(q.text);
+  $("#qFeedback").innerHTML = ""; $("#qClose").textContent = "닫기";
+  if (star) {
+    $("#qPrompt").textContent = "밑줄 친 부분이 어법상 맞으면 O, 틀리면 바르게 고친 말을 쓰세요";
+    $("#qOpts").innerHTML = ""; $("#qForm").classList.remove("hidden");
+    $("#qInput").value = ""; $("#qInput").disabled = false; $("#qForm").querySelector("button").disabled = false;
+    setTimeout(() => $("#qInput").focus(), 50);
+  } else {
+    $("#qPrompt").textContent = "어법상 알맞은 것을 고르세요";
+    $("#qForm").classList.add("hidden");
+    $("#qOpts").innerHTML = order.map((k) => `<button class="opt" data-k="${k}">${esc(q.choices[k])}</button>`).join("");
+    $("#qOpts").querySelectorAll("button").forEach((b) => (b.onclick = () => submit(+b.dataset.k === q.answer, q.choices[+b.dataset.k])));
+  }
+  $("#qcard").classList.remove("hidden");
+  watchOpen();
+}
+$("#qForm").onsubmit = (e) => {
+  e.preventDefault();
+  const v = $("#qInput").value; if (!v.trim()) return;
+  submit(LAND.check(open.q, v), v);
+};
+function lockInputs() {
+  $("#qOpts").querySelectorAll("button").forEach((b) => (b.disabled = true));
+  $("#qInput").disabled = true; $("#qForm").querySelector("button").disabled = true;
+}
+// 문제를 푸는 동안 다른 모둠이 먼저 차지하면 바로 알림
+function watchOpen() {
+  if (!open || open.done || !state) return;
+  const o = state.cells[open.i] ? state.cells[open.i].owner : -1;
+  if (o >= 0 && o !== team) {
+    open.done = true; lockInputs();
+    $("#qFeedback").innerHTML = `<div class="gone" style="background:${TEAMS[o].color};color:${TEAMS[o].ink || "#fff"}">${esc(TEAMS[o].name)}이(가) 먼저 차지했어요!</div><div class="feedback ok" style="background:var(--light);color:#1F2933">정답: ${esc(answerText(open.q))}<br>${esc(open.q.exp)}</div>`;
+    $("#qClose").textContent = "판으로 돌아가기";
+  }
+}
+const answerText = (q) => (LAND.isStar(q) ? q.display : q.choices[q.answer]);
+async function submit(correct, given) {
+  if (!open || open.done) return;
+  const { i, q } = open; open.done = true; lockInputs();
+  if (correct) {
+    const res = await GameDB.ref(`land/${room}/cells/${i}`).transaction((cur) => {
+      if (cur && cur.owner >= 0) return; // 이미 누가 차지함
+      return { owner: team, at: GameDB.now() };
+    });
+    if (res.committed) {
+      $("#qFeedback").innerHTML = `<div class="feedback ok"><b>정답! ${i + 1}번 칸 차지 (+${LAND.isStar(q) ? LAND.STAR_POINTS : 1}점)</b><br>${esc(q.exp)}</div>`;
+    } else {
+      const o = res.value && res.value.owner;
+      $("#qFeedback").innerHTML = `<div class="feedback no"><b>정답이지만 한발 늦었어요!</b> ${o >= 0 ? esc(TEAMS[o].name) + "이(가) 먼저 맞혔어요." : ""}<br>${esc(q.exp)}</div>`;
+    }
+  } else {
+    const upd = { ["burned/" + i]: true };
+    if (LAND.WRONG_LOCK_MS > 0) upd.lockUntil = GameDB.now() + LAND.WRONG_LOCK_MS;
+    await GameDB.ref(`land/${room}/teams/${team}`).update(upd);
+    const mine = LAND.isStar(q) ? `입력: <b>${esc(given)}</b> → ` : "";
+    $("#qFeedback").innerHTML = `<div class="feedback no"><b>오답!</b> ${mine}정답: <b>${esc(answerText(q))}</b><br>${esc(q.exp)}</div>`;
+  }
+  $("#qClose").textContent = "판으로 돌아가기";
+}
+$("#qClose").onclick = () => { $("#qcard").classList.add("hidden"); open = null; render(); };
+setInterval(render, 500);
+if (room.length === 4) watchRoom();
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>수능 빈출 어법 10 · 모둠 대결</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  .games { display: grid; gap: 16px; margin-top: 18px; }
+  .game { background: var(--light); border-radius: 16px; padding: 18px; }
+  .game h2 { color: var(--navy); font-size: 22px; }
+  .game p { margin: 6px 0 14px; color: var(--gray); font-size: 15px; line-height: 1.5; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; }
+  .row a { text-decoration: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1 style="color:var(--navy);font-size:26px;margin-top:10px">수능 빈출 어법 10 · 모둠 대결</h1>
+  <div class="muted">선생님은 교사 화면을 TV에 띄우고, 학생은 휴대폰으로 QR을 찍어 들어옵니다.</div>
+  <div class="games">
+    <div class="game">
+      <h2>어법 땅따먹기</h2>
+      <p>100칸 판에서 원하는 칸을 골라 먼저 맞히는 모둠이 칸을 차지합니다. ★칸은 직접 써서 맞히는 2점 칸 · 15분</p>
+      <div class="row"><a class="btn" href="land-host.html">교사 화면 열기</a><a class="btn ghost" href="land-play.html">학생 화면</a></div>
+    </div>
+    <div class="game">
+      <h2>오류 수사대</h2>
+      <p>모의고사형 지문 5개에서 틀린 곳을 찾아 고치며 탈출합니다. 먼저 탈출한 모둠이 승리 · 약 15분</p>
+      <div class="row"><a class="btn" href="escape-host.html">교사 화면 열기</a><a class="btn ghost" href="escape-play.html">학생 화면</a></div>
+    </div>
+  </div>
+</div>
+<script src="config.js"></script>
+<script src="db.js"></script>
+<script src="common.js"></script>
+<script>modeBanner();</script>
+</body>
+</html>

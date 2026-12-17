@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>어법 땅따먹기 · 교사 화면</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; }
+  .host { flex: 1; width: 100%; display: flex; flex-direction: column; min-height: 0; padding: 14px 24px 16px; }
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 10px; }
+  .main { flex: 1; display: grid; grid-template-columns: 1fr 250px; gap: 18px; min-height: 0; }
+  .board { display: grid; grid-template-columns: repeat(10, 1fr); grid-template-rows: repeat(10, 1fr); gap: 5px; min-height: 0; }
+  .cell { border-radius: 7px; background: var(--light); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: clamp(11px, 1.3vw, 18px); color: #9aa5b1; transition: background .35s, transform .35s; }
+  .cell.owned { color: #fff; }
+  .cell.star { box-shadow: 0 0 0 2px #E8A317 inset; }
+  .cell .st { color: #E8A317; margin-left: 2px; }
+  .cell.owned .st { color: inherit; }
+  .cell.pop { animation: pop .5s ease; }
+  @keyframes pop { 0% { transform: scale(1.25); } 100% { transform: scale(1); } }
+  .side { display: flex; flex-direction: column; gap: 12px; }
+  .join-box .room { font-size: 52px; letter-spacing: 8px; }
+  .join-box .qr { padding: 6px; }
+  .bigtimer { font-size: 50px; font-weight: 900; color: var(--navy); font-variant-numeric: tabular-nums; }
+  .counts { display: grid; grid-template-columns: repeat(8, 1fr); gap: 10px; margin-top: 14px; }
+  .tc { border-radius: 12px; padding: 8px 10px 10px; background: var(--light); position: relative; overflow: hidden; }
+  .tc .nm { font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 6px; }
+  .tc .num { font-size: 40px; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1.1; }
+  .tc .num small { font-size: 15px; font-weight: 700; color: var(--gray); margin-left: 4px; }
+  .tc .bar { position: absolute; left: 0; bottom: 0; height: 7px; transition: width .4s; }
+  .tc.lead { box-shadow: 0 0 0 3px var(--navy) inset; }
+  .tc.off { opacity: .45; }
+  .remain { font-size: 15px; color: var(--gray); }
+</style>
+</head>
+<body>
+<div class="wrap host">
+  <div class="top">
+    <h1>어법 땅따먹기 <span class="remain" id="remain"></span> <span class="remain">· 일반칸 1점 · <b style="color:#E8A317">★</b>칸(단답형) 2점</span></h1>
+    <div class="bigtimer" id="timer">--:--</div>
+  </div>
+  <div class="main">
+    <div class="board" id="board"></div>
+    <div class="side">
+      <div class="card join-box">
+        <div class="muted">휴대폰 접속 → 방 번호</div>
+        <div class="room" id="room">----</div>
+        <div class="qr" id="qr"></div>
+        <div class="url" id="url"></div>
+      </div>
+      <select id="dur"><option value="10">10분</option><option value="12">12분</option><option value="15" selected>15분</option><option value="20">20분</option></select>
+      <button class="btn" id="startBtn">게임 시작</button>
+      <button class="btn red hidden" id="endBtn">지금 종료</button>
+      <button class="btn ghost" id="newBtn">새 방 만들기</button>
+    </div>
+  </div>
+  <div class="counts" id="counts"></div>
+</div>
+<div class="overlay hidden" id="endOverlay">
+  <div style="font-size:22px;opacity:.8">게임 종료</div>
+  <h2 id="winner"></h2>
+  <div id="finalScores" style="margin-top:20px;min-width:420px"></div>
+  <button class="btn ghost" style="margin-top:24px" onclick="document.getElementById('endOverlay').classList.add('hidden')">닫기</button>
+</div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="config.js"></script>
+<script src="db.js"></script>
+<script src="common.js"></script>
+<script src="questions.js"></script>
+<script src="land-logic.js"></script>
+<script>
+modeBanner();
+const QMAP = Object.fromEntries(QUESTIONS.map((q) => [q.id, q]));
+let room = qs("room") || localStorage.getItem("land-host-room");
+let state = null, unsub = null, shownEnd = false, prevOwners = [];
+
+async function createRoom() {
+  room = newRoomCode();
+  await GameDB.ref("land/" + room).set({
+    meta: { status: "lobby", createdAt: GameDB.now(), deck: shuffle(QUESTIONS.map((q) => q.id)) },
+    cells: LAND.emptyCells(), teams: {},
+  });
+  localStorage.setItem("land-host-room", room);
+  history.replaceState(null, "", "?room=" + room);
+  listen();
+}
+function listen() {
+  if (unsub) unsub();
+  $("#room").textContent = room;
+  const url = playUrl("land-play.html", room);
+  makeQR($("#qr"), url); $("#url").textContent = url;
+  unsub = GameDB.ref("land/" + room).on((v) => { if (!v) { createRoom(); return; } state = v; render(); });
+}
+function buildBoard() {
+  const b = $("#board"); b.innerHTML = ""; prevOwners = [];
+  for (let i = 0; i < LAND.CELLS; i++) { const el = document.createElement("div"); b.appendChild(el); }
+  b.dataset.deck = "";
+}
+function render() {
+  const { meta, cells, teams = {} } = state;
+  const b = $("#board"); if (b.children.length !== LAND.CELLS) buildBoard();
+  const deckKey = meta.deck.join(",");
+  if (b.dataset.deck !== deckKey) { // 칸 번호와 ★ 표시 (방·판마다 문제 배치가 다름)
+    b.dataset.deck = deckKey; prevOwners = [];
+    for (let i = 0; i < LAND.CELLS; i++) {
+      const star = LAND.isStar(QMAP[meta.deck[i]]);
+      b.children[i].dataset.star = star ? "1" : "";
+      b.children[i].innerHTML = LAND.cellNo(i) + (star ? '<span class="st">★</span>' : "");
+    }
+  }
+  let taken = 0;
+  for (let i = 0; i < LAND.CELLS; i++) {
+    const o = cells[i] ? cells[i].owner : -1; const el = b.children[i];
+    if (o >= 0) taken++;
+    if (prevOwners[i] !== o) {
+      el.className = "cell" + (o >= 0 ? " owned" : "") + (el.dataset.star ? " star" : "");
+      el.style.background = o >= 0 ? TEAMS[o].color : "";
+      el.style.color = o >= 0 ? (TEAMS[o].ink || "#fff") : "";
+      if (o >= 0 && prevOwners[i] !== undefined) { el.classList.remove("pop"); void el.offsetWidth; el.classList.add("pop"); }
+      prevOwners[i] = o;
+    }
+  }
+  $("#remain").textContent = `· 남은 칸 ${LAND.CELLS - taken}`;
+  const tl = LAND.tally(cells, meta.deck, QMAP); const pts = tl.map((x) => x.points);
+  const max = Math.max(1, ...pts); const top = Math.max(...pts);
+  $("#counts").innerHTML = TEAMS.map((t, i) => `<div class="tc${teams[i] ? "" : " off"}${top > 0 && pts[i] === top ? " lead" : ""}">
+    <div class="nm"><span class="dot" style="background:${t.color}"></span>${esc(t.name)}</div>
+    <div class="num">${pts[i]}<small>점 · ${tl[i].cells}칸</small></div><div class="bar" style="width:${(pts[i] / max) * 100}%;background:${t.color}"></div></div>`).join("");
+  $("#startBtn").classList.toggle("hidden", meta.status === "playing");
+  $("#endBtn").classList.toggle("hidden", meta.status !== "playing");
+  $("#dur").classList.toggle("hidden", meta.status === "playing");
+  $("#startBtn").textContent = meta.status === "ended" ? "다시 시작" : "게임 시작";
+  if (meta.status === "playing" && taken === LAND.CELLS) GameDB.ref(`land/${room}/meta`).update({ status: "ended" });
+  if (meta.status === "ended" && !shownEnd) { shownEnd = true; showEnd(tl); }
+  if (meta.status !== "ended") shownEnd = false;
+}
+function showEnd(tl) {
+  const rows = TEAMS.map((t, i) => ({ t, i, s: tl[i].points, c: tl[i].cells })).sort((a, b) => b.s - a.s || b.c - a.c || a.i - b.i);
+  const best = rows[0]; const winners = rows.filter((r) => r.s === best.s && r.c === best.c);
+  $("#winner").innerHTML = winners.map((w) => `<span class="dot" style="width:40px;height:40px;background:${w.t.color}"></span>${esc(w.t.name)}`).join(" · ") + (winners.length > 1 ? " 공동 우승!" : " 우승!");
+  $("#finalScores").innerHTML = rows.map((r, k) => `<div class="score-row" style="background:rgba(255,255,255,.12);color:#fff"><span class="rk" style="color:#cfd8e3">${k + 1}</span><span><span class="dot" style="background:${r.t.color}"></span>${esc(r.t.name)}</span><span class="pts">${r.s}점 <span style="font-size:15px;opacity:.75">(${r.c}칸)</span></span></div>`).join("");
+  $("#endOverlay").classList.remove("hidden");
+}
+setInterval(() => {
+  if (!state) return;
+  const m = state.meta; const now = GameDB.now();
+  if (m.status === "playing") {
+    const left = m.endAt - now; $("#timer").textContent = fmtTime(left);
+    if (left <= 0) GameDB.ref(`land/${room}/meta`).update({ status: "ended" });
+  } else $("#timer").textContent = m.status === "ended" ? "종료" : fmtTime(+$("#dur").value * 60000);
+}, 500);
+$("#startBtn").onclick = async () => {
+  const dur = +$("#dur").value; const now = GameDB.now();
+  if (state.meta.status === "ended") {
+    prevOwners = [];
+    const teams = state.teams || {}; const t2 = {};
+    Object.entries(teams).forEach(([k, v]) => { if (v) t2[k] = { joined: true, at: v.at || now }; });
+    await GameDB.ref(`land/${room}`).update({ cells: LAND.emptyCells(), teams: t2, "meta/deck": shuffle(QUESTIONS.map((q) => q.id)) });
+  }
+  GameDB.ref(`land/${room}/meta`).update({ status: "playing", duration: dur, startAt: now, endAt: now + dur * 60000 });
+};
+$("#endBtn").onclick = () => GameDB.ref(`land/${room}/meta`).update({ status: "ended" });
+$("#newBtn").onclick = () => { prevOwners = []; createRoom(); };
+if (room) listen(); else createRoom();
+</script>
+</body>
+</html>
